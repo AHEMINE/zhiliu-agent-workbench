@@ -1,0 +1,388 @@
+<!--
+ * @Description: 织流（ZhiLiu）通用 Agent 流水线工作台交付级原型：总览、编排台、运行中心、能力中心、模板库、发布治理六个工作台
+ * @Author: hehao
+ * @Date: 2026-12-14 23:45:00
+ * @LastEditors: hehao
+ * @LastEditTime: 2026-12-14 23:45:00
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="author" content="何豪">
+<meta name="description" content="织流 · 通用 Agent 流水线工作台：可视化编排、能力中心、运行中心、模板与发布治理">
+<title>织流 · 通用 Agent 流水线工作台</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<svg class="sprite" width="0" height="0" aria-hidden="true" focusable="false">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 10.5L12 4l8 6.5V20H4z"/><path d="M9.5 20v-6h5v6"/></symbol>
+  <symbol id="i-flow" viewBox="0 0 24 24"><circle cx="5" cy="6" r="2.1"/><circle cx="19" cy="6" r="2.1"/><circle cx="12" cy="18" r="2.1"/><path d="M7.1 6h9.8M6 8l5 8M18 8l-5 8"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></symbol>
+  <symbol id="i-bot" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 4v4M8 13h.01M16 13h.01M9 16.5h6M2 12v3M22 12v3"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4.2-2.9 7.5-7 9-4.1-1.5-7-4.8-7-9V6l7-3z"/><path d="M9 12l2 2 4-4"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 9a6 6 0 1112 0c0 4 2 5 2 5H4s2-1 2-5zM10 19a2 2 0 004 0"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.9l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.9-.3 1.7 1.7 0 00-1 1.6V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1-1.6 1.7 1.7 0 00-1.9.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.9 1.7 1.7 0 00-1.6-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.6-1 1.7 1.7 0 00-.3-1.9l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.9.3h.1a1.7 1.7 0 001-1.6V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.6h.1a1.7 1.7 0 001.9-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.9v.1a1.7 1.7 0 001.6 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.6 1z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3l9.5 17h-19L12 3z"/><path d="M12 9v5M12 17h.01"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13 4l-2 16"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
+  <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7.5" ry="3"/><path d="M4.5 5.5v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6M4.5 11.5v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/></symbol>
+</svg>
+
+<div class="app">
+  <aside class="rail">
+    <div class="brand">
+      <span class="brand-seal">织</span>
+      <div>
+        <b>织流</b>
+        <small>AGENT PIPELINE STUDIO</small>
+      </div>
+    </div>
+
+    <button class="workspace" type="button" id="workspaceBtn">
+      <span class="workspace-mark"></span>
+      <span class="workspace-copy">
+        <b>平台应用事业部</b>
+        <small>生产工作区 · 何豪</small>
+      </span>
+      <svg class="ic"><use href="#i-chev"/></svg>
+    </button>
+
+    <nav class="nav" aria-label="工作台导航">
+      <span class="nav-label">工作台</span>
+      <button class="nav-item active" type="button" data-view="dashboard">
+        <svg class="ic"><use href="#i-home"/></svg><span>总览</span>
+      </button>
+      <button class="nav-item" type="button" data-view="builder">
+        <svg class="ic"><use href="#i-flow"/></svg><span>编排台</span>
+      </button>
+      <span class="nav-label">运营</span>
+      <button class="nav-item" type="button" data-view="runs">
+        <svg class="ic"><use href="#i-play"/></svg><span>运行中心</span>
+        <em class="nav-count" id="navRunCount">3</em>
+      </button>
+      <button class="nav-item" type="button" data-view="agents">
+        <svg class="ic"><use href="#i-bot"/></svg><span>能力中心</span>
+      </button>
+      <span class="nav-label">资产</span>
+      <button class="nav-item" type="button" data-view="templates">
+        <svg class="ic"><use href="#i-layers"/></svg><span>模板库</span>
+      </button>
+      <button class="nav-item" type="button" data-view="governance">
+        <svg class="ic"><use href="#i-shield"/></svg><span>发布治理</span>
+      </button>
+    </nav>
+
+    <div class="rail-foot">
+      <div class="rail-status">
+        <span class="status-dot live"></span>
+        <div><b>控制平面运行正常</b><small>工具网关 · 12 个在线</small></div>
+      </div>
+      <div class="rail-user">
+        <span class="avatar">何</span>
+        <div><b>何豪</b><small>平台应用事业部 · 流程负责人</small></div>
+        <button class="icon-btn dark" type="button" aria-label="设置" data-action="toast" data-msg="工作区设置为原型占位">
+          <svg class="ic"><use href="#i-settings"/></svg>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <div class="shell">
+    <header class="topbar">
+      <div class="crumbs"><span>平台应用事业部</span><i>/</i><strong id="crumbView">总览</strong></div>
+      <button class="command-trigger" type="button" id="openCommand">
+        <svg class="ic"><use href="#i-search"/></svg>
+        <span>搜索流水线、运行、Agent、模板…</span>
+        <kbd>/</kbd>
+      </button>
+      <div class="top-actions">
+        <span class="env-chip"><i></i>生产环境 · 实时</span>
+        <button class="icon-btn" type="button" id="notifyBtn" aria-label="通知">
+          <svg class="ic"><use href="#i-bell"/></svg><span class="dot"></span>
+        </button>
+        <span class="top-user"><b>何豪</b><small>流程负责人</small></span>
+      </div>
+    </header>
+
+    <main class="content">
+      <!-- 总览 -->
+      <section class="view active" id="view-dashboard">
+        <div class="page-head">
+          <div>
+            <span class="eyebrow">PLATFORM · PRODUCTION WORKSPACE</span>
+            <h1>早上好，何豪</h1>
+            <p>今天有 <b id="todayRuns">24</b> 次运行，<b id="pendingApprovals">1</b> 项人工审批等待处理。先看是否需要你决策，再看运行态势。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn ghost" type="button" data-action="run-now">
+              <svg class="ic"><use href="#i-play"/></svg>运行流水线
+            </button>
+            <button class="btn primary" type="button" data-action="new-pipeline">
+              <svg class="ic"><use href="#i-plus"/></svg>新建流水线
+            </button>
+          </div>
+        </div>
+
+        <div class="bento">
+          <section class="hero-run" aria-label="当前运行">
+            <div class="hero-top">
+              <span class="hero-kicker"><i></i>LIVE · <b id="heroRunId">RUN-1047</b></span>
+              <button class="hero-link" type="button" data-view="runs">运行中心 <svg class="ic"><use href="#i-arrow"/></svg></button>
+            </div>
+            <h2 id="heroTitle">需求到上线 · 通用研发流水线</h2>
+            <p class="hero-sub" id="heroSub">9 个节点 · 3 个 Agent 协作 · 1 个人工审批门 · 版本 v3.2</p>
+            <div class="hero-flow" id="heroFlow"></div>
+            <div class="hero-bottom">
+              <div class="hero-progress"><span id="heroProgress"></span></div>
+              <div class="hero-meta">
+                <span>状态 <b id="heroStatus">等待触发</b></span>
+                <span>已耗时 <b id="heroElapsed">—</b></span>
+                <span>节点 <b id="heroNodes">0 / 9</b></span>
+                <span>Tokens <b id="heroTokens">—</b></span>
+              </div>
+              <div class="hero-actions">
+                <button class="hero-btn" type="button" data-view="builder">进入编排台</button>
+                <button class="hero-btn primary" type="button" data-action="run-now"><svg class="ic"><use href="#i-play"/></svg>运行</button>
+              </div>
+            </div>
+          </section>
+
+          <aside class="decision panel" id="decisionCard" aria-label="待处理决策"></aside>
+
+          <div class="stat-grid" id="statGrid"></div>
+
+          <section class="panel pipeline-panel">
+            <div class="panel-head">
+              <div><h3>我的流水线</h3><p>按业务目标组织的自动化流程</p></div>
+              <button class="link-btn" type="button" data-view="builder">打开编排台 <svg class="ic"><use href="#i-arrow"/></svg></button>
+            </div>
+            <div id="pipelineList"></div>
+          </section>
+
+          <section class="panel activity-panel">
+            <div class="panel-head">
+              <div><h3>最近活动</h3><p>跨工作台的变更与运行记录</p></div>
+              <button class="icon-btn" type="button" data-action="toast" data-msg="活动流已刷新"><svg class="ic"><use href="#i-clock"/></svg></button>
+            </div>
+            <div id="activityList"></div>
+          </section>
+        </div>
+      </section>
+
+      <!-- 编排台 -->
+      <section class="view" id="view-builder">
+        <div class="page-head compact">
+          <div>
+            <span class="eyebrow">PIPELINE BUILDER</span>
+            <h1>编排台</h1>
+            <p>拖拽节点布局；点击输出端口再点目标输入端口连线；选中节点或连线后在右侧编辑。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn ghost" type="button" data-action="open-settings">
+              <svg class="ic"><use href="#i-sliders"/></svg>流水线设置
+            </button>
+            <button class="btn ghost" type="button" data-action="save-draft">保存草稿</button>
+            <button class="btn ghost" type="button" data-action="publish">发布版本</button>
+            <button class="btn primary" type="button" id="builderRunBtn">
+              <svg class="ic"><use href="#i-play"/></svg>运行流水线
+            </button>
+          </div>
+        </div>
+
+        <div class="builder-statusbar">
+          <div class="builder-id">
+            <span class="draft-mark"></span>
+            <b id="builderPipelineName">需求到上线 · 通用研发流水线</b>
+            <span class="version-chip" id="builderVersion">v3.2</span>
+            <span class="save-state" id="builderSaveState">已保存</span>
+          </div>
+          <div class="builder-health" id="builderHealth"></div>
+        </div>
+
+        <section class="approval-panel" id="approvalPanel" hidden>
+          <div class="approval-main">
+            <span class="approval-glyph"><svg class="ic"><use href="#i-alert"/></svg></span>
+            <div>
+              <b>人工评审 · <span id="approvalNodeName">人工评审</span></b>
+              <p>上游节点与测试结果已产出。请填写审批意见，再决定通过或驳回；决定会写入运行记录。</p>
+            </div>
+          </div>
+          <label class="approval-comment">
+            <span>审批意见</span>
+            <input id="approvalComment" type="text" maxlength="120" placeholder="可选：例如“测试通过，同意发布”">
+          </label>
+          <div class="approval-actions">
+            <button class="btn ghost" type="button" id="rejectBtn">驳回并终止</button>
+            <button class="btn primary" type="button" id="approveBtn"><svg class="ic"><use href="#i-check"/></svg>通过并继续</button>
+          </div>
+        </section>
+
+        <section class="panel palette-panel">
+          <div class="palette-head">
+            <div><b>节点库</b><span>点击添加到画布</span></div>
+            <span class="palette-hint">连线：先点节点右侧 <i></i> 输出端口，再点目标节点左侧 <i></i> 输入端口</span>
+          </div>
+          <div id="nodePalette"></div>
+        </section>
+
+        <div class="builder-grid">
+          <section class="panel canvas-card">
+            <div class="canvas-head">
+              <div>
+                <h3 id="canvasTitle">需求到上线 · 通用研发流水线</h3>
+                <p id="canvasMeta">9 个节点 · 9 条连线 · 1 个人工审批门</p>
+              </div>
+              <div class="canvas-tools">
+                <span class="connect-hint" id="connectHint">未处于连线状态</span>
+                <span class="zoom">100%</span>
+              </div>
+            </div>
+            <div class="canvas-viewport" id="canvasViewport">
+              <div class="canvas-stage" id="canvasStage">
+                <svg class="edge-layer" id="edgeLayer" aria-hidden="true"></svg>
+              </div>
+            </div>
+          </section>
+          <aside class="panel inspector" id="inspector"></aside>
+        </div>
+
+        <section class="console">
+          <div class="console-head">
+            <div class="console-title">
+              <span class="term-lights"><i></i><i></i><i></i></span>
+              <b>运行控制台</b>
+              <span class="console-state" id="consoleState">空闲</span>
+              <div class="console-tabs" role="tablist">
+                <button class="console-tab active" type="button" data-console-tab="logs">运行日志</button>
+                <button class="console-tab" type="button" data-console-tab="artifacts">运行产物</button>
+              </div>
+            </div>
+            <div class="console-actions">
+              <button class="console-btn" type="button" id="stopRunBtn" disabled>停止</button>
+              <button class="console-btn" type="button" id="clearLogBtn">清屏</button>
+            </div>
+          </div>
+          <div class="console-body" id="runLogs" aria-live="polite"></div>
+          <div class="console-body console-artifacts" id="runArtifacts" hidden></div>
+        </section>
+      </section>
+
+      <!-- 运行中心 -->
+      <section class="view" id="view-runs">
+        <div class="page-head">
+          <div>
+            <span class="eyebrow">RUN CENTER</span>
+            <h1>运行中心</h1>
+            <p>每次运行都有唯一编号、节点轨迹与产物；失败可定位到具体节点与输入。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn primary" type="button" data-action="run-now"><svg class="ic"><use href="#i-play"/></svg>发起运行</button>
+          </div>
+        </div>
+        <div class="filter-bar" id="runFilters"></div>
+        <section class="panel table-panel">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>运行编号</th><th>流水线</th><th>触发</th><th>状态</th><th>耗时</th><th>进度</th><th>时间</th><th></th></tr></thead>
+              <tbody id="runsBody"></tbody>
+            </table>
+          </div>
+        </section>
+      </section>
+
+      <!-- 能力中心 -->
+      <section class="view" id="view-agents">
+        <div class="page-head">
+          <div>
+            <span class="eyebrow">CAPABILITY CENTER</span>
+            <h1>能力中心</h1>
+            <p>Agent 是职责与工具的捆绑；Skills 定义能力，护栏限定边界。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn primary" type="button" data-action="new-agent"><svg class="ic"><use href="#i-plus"/></svg>新建 Agent</button>
+          </div>
+        </div>
+        <div class="section-label"><span>Agents</span><em id="agentCount"></em></div>
+        <div class="filter-bar" id="agentFilters"></div>
+        <div class="agent-grid" id="agentGrid"></div>
+        <div class="section-label" style="margin-top:26px"><span>Skills 与工具</span><em>可被 Agent 引用的能力单元</em></div>
+        <div class="skill-grid" id="skillGrid"></div>
+      </section>
+
+      <!-- 模板库 -->
+      <section class="view" id="view-templates">
+        <div class="page-head">
+          <div>
+            <span class="eyebrow">TEMPLATES</span>
+            <h1>模板库</h1>
+            <p>参考开源 Agent 编排框架的通用模式，沉淀为可一键套用的流水线模板。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn ghost" type="button" data-action="toast" data-msg="模板导入为原型占位">
+              <svg class="ic"><use href="#i-plus"/></svg>导入模板
+            </button>
+          </div>
+        </div>
+        <div class="filter-bar" id="templateFilters"></div>
+        <div class="template-grid" id="templateGrid"></div>
+      </section>
+
+      <!-- 发布治理 -->
+      <section class="view" id="view-governance">
+        <div class="page-head">
+          <div>
+            <span class="eyebrow">RELEASE & GOVERNANCE</span>
+            <h1>发布治理</h1>
+            <p>版本、护栏与审计集中管理，让自动化在可控边界内运行。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn primary" type="button" data-action="publish"><svg class="ic"><use href="#i-arrow"/></svg>发布新版本</button>
+          </div>
+        </div>
+        <div class="gov-grid">
+          <section class="panel">
+            <div class="panel-head"><div><h3>版本记录</h3><p>每次发布都可回滚、可对比</p></div></div>
+            <div id="versionList"></div>
+          </section>
+          <div class="side-stack">
+            <section class="panel">
+              <div class="panel-head"><div><h3>护栏规则</h3><p>运行时强制生效的边界</p></div><span class="tag">5 条</span></div>
+              <div id="guardrailList"></div>
+            </section>
+            <section class="panel">
+              <div class="panel-head"><div><h3>审计记录</h3><p>关键操作与审批留痕</p></div></div>
+              <div id="auditList"></div>
+            </section>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<div class="toast-container" id="toastRoot" aria-live="polite"></div>
+<div class="modal-layer" id="modalRoot" hidden>
+  <div class="modal-backdrop" data-close="modal"></div>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle" tabindex="-1">
+    <div class="modal-head">
+      <div><h3 id="modalTitle">标题</h3><p id="modalSub"></p></div>
+      <button class="icon-btn" type="button" data-close="modal" aria-label="关闭"><svg class="ic"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
