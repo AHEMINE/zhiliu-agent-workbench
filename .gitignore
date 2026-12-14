@@ -48,3 +48,4 @@ post_migrator.py
 # Server
 firecrawl-responses-api/.env
 data/zhiliu-db.json
+data/mcp-servers.json

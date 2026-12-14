@@ -644,3 +644,22 @@ h1,h2,h3,h4,p{margin:0}
 @media (prefers-reduced-motion:reduce){
   *,*:before,*:after{animation-duration:.001ms !important;animation-iteration-count:1 !important;transition-duration:.001ms !important}
 }
+
+/* ---------- MCP 管理 ---------- */
+.mcp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px}
+.mcp-card{display:flex;flex-direction:column;gap:10px;padding:16px;background:var(--panel);border:1px solid var(--line);border-radius:15px;box-shadow:0 4px 16px rgba(29,26,22,.04)}
+.mcp-head{display:flex;align-items:center;gap:10px}
+.mcp-head>div{flex:1;min-width:0}
+.mcp-head b{display:block;font-size:14px;color:var(--ink)}
+.mcp-head small{display:block;margin-top:2px;color:var(--faint);font:10px var(--mono);word-break:break-all}
+.mcp-card p{margin:0;color:var(--muted);font-size:12px;line-height:1.65}
+.mcp-cmd{background:var(--paper);border:1px solid var(--line-2);border-radius:9px;padding:8px 10px;overflow:auto}
+.mcp-cmd code{font:10px/1.6 var(--mono);color:var(--muted);white-space:pre-wrap;word-break:break-all}
+.mcp-tools{display:flex;flex-wrap:wrap;gap:5px;min-height:4px}
+.mcp-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:auto;padding-top:8px;border-top:1px solid var(--line-2)}
+.mcp-foot .actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.btn.sm{padding:5px 9px;font-size:11px;border-radius:8px}
+.tool-list{display:flex;flex-direction:column;gap:8px;max-height:46vh;overflow:auto}
+.tool-item{padding:10px 12px;border:1px solid var(--line-2);border-radius:10px;background:var(--paper)}
+.tool-item b{display:block;font:12px var(--mono);color:var(--ink)}
+.tool-item p{margin:4px 0 0;font-size:11px;color:var(--muted);line-height:1.6}

@@ -1,5 +1,5 @@
 /*
- * @Description: 织流（ZhiLiu）通用 Agent 流水线工作台交付级原型交互：路由、状态机、画布端口连线、节点/连线配置、运行与审批、能力中心、模板、发布治理
+ * @Description: 织流（ZhiLiu）通用 Agent 流水线工作台完整系统交互：路由、状态机、画布端口连线、节点/连线配置、运行与审批、能力中心、模板、发布治理
  * @Author: hehao
  * @Date: 2026-12-14 23:45:00
  * @LastEditors: hehao
@@ -22,7 +22,7 @@
   };
 
   const ALL_TOOLS = ['kb', 'docs', 'search', 'shell', 'git', 'browser', 'test-report', 'health', 'policy'];
-  const VIEW_TITLES = { dashboard: '总览', builder: '编排台', runs: '运行中心', agents: '能力中心', templates: '模板库', governance: '发布治理' };
+  const VIEW_TITLES = { dashboard: '总览', builder: '编排台', runs: '运行中心', agents: '能力中心', mcp: 'MCP 管理', templates: '模板库', governance: '发布治理' };
 
   const state = {
     view: 'dashboard',
@@ -81,6 +81,10 @@
       , { id: 'tpl-local', source: 'zhiliu', sourceName: '织流 · 本地执行', category: '工程自动化', name: '本地执行 · 命令与 HTTP 体检', desc: '真实执行 Shell 命令与 HTTP 请求，人工确认后结束；不依赖模型密钥，适合接本地任务与健康检查。', tags: ['真实执行', 'Shell', 'HTTP'], flow: ['手动触发', '执行 Shell 命令', 'HTTP 健康检查', '人工确认'], actions: ['noop', 'shell', 'http', 'approval'], prompts: ['', 'node --version', 'https://example.com', ''] }
       , { id: 'tpl-mcp', source: 'zhiliu', sourceName: '织流 · 本地 MCP', category: '工程自动化', name: '项目需求检索 · 本地 MCP', desc: '通过本地 MCP 服务检索并读取 uocamsd 项目真实需求文档，人工确认后产出；可替换为任意本地 MCP 工具。', tags: ['真实执行', 'MCP', '项目需求'], flow: ['手动触发', 'MCP 检索需求', 'MCP 读取片段', '人工确认'], actions: ['noop', 'mcp', 'mcp', 'approval'], prompts: ['', '{"server":"local","tool":"project_search","arguments":{"query":"数据血缘","max_results":8}}', '{"server":"local","tool":"project_read_file","arguments":{"path":"docs/03-功能模块/数据血缘/数据血缘-设计文档.md","max_chars":800}}', ''] }
     ],
+    pipelines: [],
+    mcpServers: [],
+    mcpTools: {},
+    mcpEditingId: null,
     pipelineList: [
       { name: '需求到上线 · 通用研发流水线', desc: '9 个节点 · 3 个 Agent · 1 个人工审批门', tags: ['编排', '人工门'], status: '运行中', updated: '2 分钟前' },
       { name: '文档审查与修订 · 三阶段', desc: '规则检查 → 批注生成 → 独立验收', tags: ['文档', '规则'], status: '已发布', updated: '1 小时前' },
@@ -250,6 +254,7 @@
     if (view === 'builder') renderBuilder();
     if (view === 'runs') renderRuns();
     if (view === 'agents') renderAgents();
+    if (view === 'mcp') { renderMCP(); if (state.apiOnline && !state.mcpServers.length) loadMcpServers(false); }
     if (view === 'templates') renderTemplates();
     if (view === 'governance') renderGovernance();
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -294,7 +299,7 @@
   }
   function renderStats() {
     var metrics = [
-      { label: '活跃流水线', value: state.pipelineList.filter(function (p) { return p.status !== '草稿'; }).length + 1, unit: '条', delta: '3 条生产运行中' },
+      { label: '活跃流水线', value: String((state.pipelines && state.pipelines.length) || state.pipelineList.length), unit: '条', delta: '服务端持久化 · 可随时切换' },
       { label: '今日运行', value: String(state.todayRuns), unit: '次', delta: '+12% 较昨日' },
       { label: '成功率', value: '96.8', unit: '%', delta: '+1.4% 较上周' },
       { label: '平均耗时', value: '4m12s', unit: '', delta: '-38s 较上周' },
@@ -304,9 +309,38 @@
       return '<div class="stat ' + (m.accent ? 'accent' : '') + '"><span>' + m.label + '</span><b>' + m.value + '<i>' + m.unit + '</i></b><small>' + m.delta + '</small></div>';
     }).join('');
   }
+  function applyPipelineBundle(data) {
+    var p = data.pipeline || {};
+    state.pipeline = Object.assign({}, state.pipeline, {
+      id: p.id || state.pipeline.id, name: p.name || state.pipeline.name, version: p.version || state.pipeline.version,
+      desc: p.desc || state.pipeline.desc, tags: p.tags || state.pipeline.tags, trigger: p.trigger || state.pipeline.trigger,
+      concurrency: p.concurrency || state.pipeline.concurrency, sla: p.sla || state.pipeline.sla, retry: p.retry || state.pipeline.retry,
+      env: p.env || state.pipeline.env, dirty: false
+    });
+    state.nodes = JSON.parse(JSON.stringify(data.nodes || p.nodes || state.nodes));
+    state.edges = JSON.parse(JSON.stringify(data.edges || p.edges || state.edges));
+    if (Array.isArray(data.versions)) state.versions = data.versions;
+    if (Array.isArray(data.pipelines)) state.pipelines = data.pipelines;
+    state.selection = { kind: null, id: null }; state.connectingFrom = null; state.logs = []; state.artifacts = [];
+    state.consoleTab = 'logs'; state.pendingApproval = false; state.running = false; state.stopped = false;
+    resetStatuses();
+  }
+  function openServerPipeline(id) {
+    if (state.running || state.pendingApproval) { toast('运行中不能切换流水线，请先完成或停止当前运行', 'warn'); return; }
+    if (state.pipeline.dirty) { toast('当前流水线有未保存修改，请先点击“保存草稿”再切换', 'warn'); return; }
+    fetch('/api/pipelines/' + encodeURIComponent(id), { cache: 'no-store' }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); }).then(function (res) {
+      if (!res.ok) throw new Error(res.data.error || '读取流水线失败');
+      applyPipelineBundle(res.data);
+      switchView('builder');
+      renderBuilder();
+      renderDashboard();
+      toast('已打开流水线：' + res.data.pipeline.name);
+    }).catch(function (err) { toast('打开流水线失败：' + err.message, 'warn'); });
+  }
   function renderPipelineList() {
-    $('#pipelineList').innerHTML = state.pipelineList.map(function (p) {
-      return '<button class="pipeline-row" type="button" data-action="open-pipeline" data-name="' + esc(p.name) + '"><span class="pipe-icon">' + icon('flow') + '</span><div class="pipe-main"><b>' + esc(p.name) + '</b><small>' + esc(p.desc) + '</small><div class="pipe-tags">' + p.tags.map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') + '</div></div><div class="pipe-side"><span class="pipe-state ' + (p.status === '草稿' ? 'draft' : '') + '"><i></i>' + esc(p.status) + '</span><small>' + esc(p.updated) + '</small></div></button>';
+    var list = (state.pipelines && state.pipelines.length) ? state.pipelines : state.pipelineList;
+    $('#pipelineList').innerHTML = list.map(function (p) {
+      return '<button class="pipeline-row" type="button" data-action="open-pipeline" data-id="' + esc(p.id || '') + '" data-name="' + esc(p.name) + '"><span class="pipe-icon">' + icon('flow') + '</span><div class="pipe-main"><b>' + esc(p.name) + '</b><small>' + esc(p.desc || '') + '</small><div class="pipe-tags">' + (p.tags || []).map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') + '</div></div><div class="pipe-side"><span class="pipe-state ' + (p.status === '草稿' ? 'draft' : '') + '"><i></i>' + esc(p.status || '草稿') + '</span><small>' + esc(p.updated || '刚刚') + '</small></div></button>';
     }).join('');
   }
   function renderActivity() {
@@ -551,16 +585,18 @@
   }  async function saveDraft() {
     if (state.apiOnline) {
       try {
-        var res = await fetch('/api/pipeline', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pipeline: state.pipeline, nodes: state.nodes, edges: state.edges }) });
+        var res = await fetch('/api/pipelines/' + encodeURIComponent(state.pipeline.id), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pipeline: state.pipeline, nodes: state.nodes, edges: state.edges }) });
         var data = await res.json();
         if (!res.ok) throw new Error(data.error || '保存失败');
         state.pipeline.dirty = false;
+        if (Array.isArray(data.pipelines)) state.pipelines = data.pipelines;
+        if (Array.isArray(data.versions)) state.versions = data.versions;
         if (state.view === 'builder') renderBuilderMeta();
         toast('草稿已保存到本地执行服务，下次打开仍会保留');
       } catch (err) { toast('保存失败：' + err.message, 'warn'); }
       return;
     }
-    state.pipeline.dirty = false; if (state.view === 'builder') renderBuilderMeta(); toast('草稿已保存（离线预览）');
+    state.pipeline.dirty = false; if (state.view === 'builder') renderBuilderMeta(); toast('草稿已保存（本地）');
   }
   function renderInspector() {
     var box = $('#inspector');
@@ -593,7 +629,7 @@
       '<div class="field"><label>负责 Agent</label><select id="insAgent"><option value="">不指定</option>' + agentOpts + '</select></div>' +
       '<div class="field-row"><div class="field"><label>模型</label><select id="insModel">' + (n.model ? modelOpts : '<option value="">—</option>') + '</select></div><div class="field"><label>超时</label><select id="insTimeout">' + timeoutOpts + '</select></div></div>' +
       '<div class="field"><label>执行方式<span style="font-weight:400;color:var(--faint)">真实执行引擎</span></label><select id="insAction" ' + (n.type === 'review' ? 'disabled' : '') + '>' +
-      [['llm', 'LLM 调用（需配置模型密钥）'], ['ds_agent', 'DS Agent（DeepSeek）'], ['mcp', 'MCP 工具（本地 MCP 服务）'], ['ds_bot', 'DS Bot 通知'], ['shell', '执行 Shell 命令'], ['http', 'HTTP 请求'], ['noop', '直接通过'], ['approval', '人工确认']].map(function (a) { return '<option value="' + a[0] + '" ' + (n.action === a[0] ? 'selected' : '') + '>' + a[1] + '</option>'; }).join('') + '</select></div>' +
+      [['llm', 'LLM 调用（OpenAI 兼容）'], ['dsh_agent', 'DSH Agent（调用 DSH 智能体）'], ['dsh_bot', 'DSH Bot（DS Bot 会话消息）'], ['ds_agent', 'DeepSeek API'], ['mcp', 'MCP 工具（本地 MCP 服务）'], ['ds_bot', 'Webhook Bot 通知'], ['shell', '执行 Shell 命令'], ['http', 'HTTP 请求'], ['noop', '直接通过'], ['approval', '人工确认']].map(function (a) { return '<option value="' + a[0] + '" ' + (n.action === a[0] ? 'selected' : '') + '>' + a[1] + '</option>'; }).join('') + '</select></div>' +
       '<div class="field"><label>可用工具</label><div class="chips">' + toolChips + '</div></div>' +
       '<div class="field"><label>节点提示词</label><textarea id="insPrompt" placeholder="告诉这个节点要做什么、不要做什么">' + esc(n.prompt || '') + '</textarea></div>' +
       '<div class="checkline"><span>人工审批门<small>' + (n.type === 'review' ? '人工评审节点强制审批，不可绕过' : '运行到该节点会暂停等待确认') + '</small></span><label class="switch"><input type="checkbox" id="insApproval" ' + (n.approval || n.type === 'review' ? 'checked' : '') + ' ' + (n.type === 'review' ? 'disabled' : '') + '><span></span></label></div>' +
@@ -740,8 +776,11 @@
     fetch('/api/bootstrap', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (data) {
       if (!data) return;
       state.runs = data.runs || state.runs;
+      if (Array.isArray(data.pipelines)) state.pipelines = data.pipelines;
+      if (Array.isArray(data.agents)) state.agents = data.agents;
+      if (Array.isArray(data.mcpServers)) state.mcpServers = data.mcpServers;
       state.audit = data.audit || state.audit;
-      state.versions = data.versions || state.versions;
+      if (Array.isArray(data.versions)) state.versions = data.versions;
       state.guardrails = data.guardrails || state.guardrails;
       state.todayRuns = data.todayRuns != null ? data.todayRuns : state.todayRuns;
       if (state.view === 'dashboard') renderDashboard();
@@ -779,7 +818,7 @@
     try {
       var res = await fetch('/api/runs', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pipeline: state.pipeline, nodes: state.nodes, edges: state.edges, guardrails: state.guardrails.filter(function (g) { return g.on; }).map(function (g) { return g.title; }), sourceRunId: sourceRunId || null })
+        body: JSON.stringify({ pipelineId: state.pipeline.id, pipeline: state.pipeline, nodes: state.nodes, edges: state.edges, guardrails: state.guardrails.filter(function (g) { return g.on; }).map(function (g) { return g.title; }), sourceRunId: sourceRunId || null })
       });
       var data = await res.json();
       if (!res.ok) throw new Error(data.error || '启动失败');
@@ -787,6 +826,7 @@
       state.runs.unshift(data.run);
       state.currentRun = data.run;
       state.todayRuns = data.todayRuns || state.todayRuns;
+      if (Array.isArray(data.pipelines)) state.pipelines = data.pipelines;
       if (state.view !== 'builder') switchView('builder');
       renderBuilder();
       pollServerRun(data.run.id);
@@ -799,7 +839,7 @@
   async function loadServerState() {
     if (location.protocol === 'file:') {
       state.apiOnline = false;
-      var chipFile = document.querySelector('.env-chip'); if (chipFile) chipFile.textContent = '离线预览 · 未连接执行服务';
+      var chipFile = document.querySelector('.env-chip'); if (chipFile) chipFile.textContent = '未连接执行服务';
       return;
     }
     try {
@@ -807,6 +847,8 @@
       if (!res.ok) throw new Error('HTTP ' + res.status);
       var data = await res.json();
       state.apiOnline = true;
+      if (Array.isArray(data.pipelines)) state.pipelines = data.pipelines;
+      if (Array.isArray(data.agents)) state.agents = data.agents;
       if (data.pipeline) {
         state.pipeline = Object.assign({}, state.pipeline, data.pipeline);
         if (Array.isArray(data.nodes) && data.nodes.length) state.nodes = data.nodes;
@@ -823,7 +865,7 @@
       if (state.view === 'builder') renderBuilder(); else if (state.view === 'runs') renderRuns(); else if (state.view === 'agents') renderAgents(); else if (state.view === 'templates') renderTemplates(); else if (state.view === 'governance') renderGovernance(); else renderDashboard();
     } catch (err) {
       state.apiOnline = false;
-      var chip2 = document.querySelector('.env-chip'); if (chip2) chip2.textContent = '离线预览 · 未连接执行服务';
+      var chip2 = document.querySelector('.env-chip'); if (chip2) chip2.textContent = '未连接执行服务';
     }
   }
   function startRun(sourceRunId) {
@@ -1053,6 +1095,7 @@
         if (apiRun.pipelineSnapshot) {
           state.pipeline.name = apiRun.pipelineSnapshot.name;
           state.pipeline.version = apiRun.pipelineSnapshot.version;
+          if (apiRun.pipelineSnapshot.id) state.pipeline.id = apiRun.pipelineSnapshot.id;
           state.nodes = JSON.parse(JSON.stringify(apiRun.pipelineSnapshot.nodes));
           state.edges = JSON.parse(JSON.stringify(apiRun.pipelineSnapshot.edges));
         }
@@ -1073,7 +1116,7 @@
     if (state.running || state.pendingApproval) { closeModal(); switchView('builder'); toast('已有运行在等待处理', 'warn'); return; }
     if (run.pipeline !== state.pipeline.name) {
       resetDefaultPipeline();
-      if (run.pipeline !== state.pipeline.name) { toast('该运行属于「' + run.pipeline + '」，当前原型仅能恢复默认流水线的审批', 'warn'); return; }
+      if (run.pipeline !== state.pipeline.name) { toast('该运行属于「' + run.pipeline + '」，当前服务仅能恢复默认流水线的审批', 'warn'); return; }
     }
     var order = topoOrder();
     var waitIdx = order.findIndex(function (nid) { var n = nodeById(nid); return n && (n.type === 'review' || n.approval); });
@@ -1164,9 +1207,104 @@
     if (form) form.addEventListener('submit', function (e) {
       e.preventDefault();
       var fd = new FormData(form); var name = String(fd.get('name') || '').trim(); if (!name) return;
-      state.agents.unshift({ id: 'agent-' + Date.now(), name: name, role: String(fd.get('role') || '通用 Agent'), initials: name.slice(0, 2).toUpperCase(), color: '#2B3590', bg: '#ECECFA', status: 'online', category: 'build', model: String(fd.get('model') || 'gpt-5.2'), desc: String(fd.get('desc') || ''), skills: String(fd.get('skills') || '通用任务').split(/[,，]/).map(function (s) { return s.trim(); }).filter(Boolean), tools: ['kb', 'docs'], success: '—', avg: '—', runs: 0, prompt: '按职责完成分配的任务，输出结构化结果。', guardrails: String(fd.get('guardrails') || '默认护栏') });
+      var agentData = { name: name, role: String(fd.get('role') || '通用 Agent'), initials: name.slice(0, 2).toUpperCase(), color: '#2B3590', bg: '#ECECFA', status: 'online', category: 'build', model: String(fd.get('model') || 'gpt-5.2'), desc: String(fd.get('desc') || ''), skills: String(fd.get('skills') || '通用任务').split(/[,，]/).map(function (s) { return s.trim(); }).filter(Boolean), tools: ['kb', 'docs'], success: '—', avg: '—', runs: 0, prompt: '按职责完成分配的任务，输出结构化结果。', guardrails: String(fd.get('guardrails') || '默认护栏') };
+      if (state.apiOnline) {
+        fetch('/api/agents', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(agentData) }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); }).then(function (res) {
+          if (!res.ok) throw new Error(res.data.error || '创建失败');
+          state.agents = res.data.agents;
+          closeModal(); renderAgents(); renderDashboard();
+          toast('已创建 Agent 并保存到服务：' + name);
+        }).catch(function (err) { toast('创建 Agent 失败：' + err.message, 'warn'); });
+        return;
+      }
+      state.agents.unshift(agentData);
       closeModal(); renderAgents(); toast('已创建 Agent：' + name);
     });
+  }
+
+  /* ---------- MCP 管理 ---------- */
+  function renderMCP() {
+    var grid = $('#mcpGrid'); if (!grid) return;
+    if ($('#mcpCount')) $('#mcpCount').textContent = state.mcpServers.length + ' 个服务 · 本地 MCP 管理模块';
+    grid.innerHTML = state.mcpServers.map(function (s) {
+      var tools = state.mcpTools[s.id];
+      var tested = s.lastTest ? (s.lastTest.ok ? '<span class="tag jade">连接正常 · ' + s.lastTest.toolCount + ' 个工具</span>' : '<span class="tag vermilion">连接失败</span>') : '<span class="tag">未测试</span>';
+      var enabled = s.enabled !== false;
+      return '<article class="mcp-card"><div class="mcp-head"><span class="pipe-icon">' + icon('link') + '</span><div><b>' + esc(s.name) + '</b><small>' + esc(s.id) + ' · ' + esc(s.transport || 'stdio') + ' · ' + esc(s.source || 'custom') + '</small></div>' + (enabled ? '<span class="tag jade">已启用</span>' : '<span class="tag">已停用</span>') + '</div>' +
+        '<p>' + esc(s.description || '') + '</p>' +
+        '<div class="mcp-cmd"><code>' + esc([s.command || '', ...(s.args || [])].join(' ')) + '</code></div>' +
+        '<div class="mcp-tools">' + (tools ? tools.slice(0, 12).map(function (t) { return '<span class="tag">' + esc(t.name) + '</span>'; }).join('') : '') + '</div>' +
+        '<div class="mcp-foot"><div class="chips">' + tested + '</div><div class="actions">' +
+        '<button class="btn ghost sm" type="button" data-action="mcp-test" data-id="' + esc(s.id) + '">测试连接</button>' +
+        '<button class="btn ghost sm" type="button" data-action="mcp-edit" data-id="' + esc(s.id) + '">编辑</button>' +
+        (s.id !== 'local' ? '<button class="btn ghost sm" type="button" data-action="mcp-delete" data-id="' + esc(s.id) + '">删除</button>' : '') +
+        '</div></div></article>';
+    }).join('') || '<div class="empty">暂无 MCP 服务，点击右上角“新增 MCP 服务”。</div>';
+  }
+  async function loadMcpServers(showToast) {
+    try {
+      var res = await fetch('/api/mcp/servers', { cache: 'no-store' });
+      var data = await res.json();
+      if (!res.ok) throw new Error(data.error || '读取失败');
+      state.mcpServers = data.servers || [];
+      renderMCP();
+      if (showToast) toast('已刷新 MCP 服务列表');
+    } catch (err) { toast('读取 MCP 失败：' + err.message, 'warn'); }
+  }
+  function openMcpToolsModal(server, tools, ms) {
+    var list = tools.length ? tools.map(function (t) { return '<div class="tool-item"><b>' + esc(t.name) + '</b><p>' + esc(t.description || '') + '</p></div>'; }).join('') : '<div class="empty">该服务没有暴露工具</div>';
+    openModal(server.name + ' · 工具列表', '连接成功 · ' + tools.length + ' 个工具 · ' + ms + 'ms', '<div class="modal-section"><p>用法：流水线节点执行方式选择“MCP 工具（本地 MCP 服务）”，提示词填写 {"server":"' + esc(server.id) + '","tool":"工具名","arguments":{...}}。</p></div><div class="tool-list">' + list + '</div><div class="modal-actions"><button class="btn primary" type="button" data-close="modal">完成</button></div>');
+  }
+  async function testMcpServer(id) {
+    var server = state.mcpServers.find(function (x) { return x.id === id; }); if (!server) return;
+    toast('正在测试 ' + server.name + ' 连接…');
+    try {
+      var res = await fetch('/api/mcp/servers/' + encodeURIComponent(id) + '/test', { method: 'POST' });
+      var data = await res.json();
+      if (Array.isArray(data.servers)) state.mcpServers = data.servers;
+      if (data.ok) { state.mcpTools[id] = data.tools || []; renderMCP(); openMcpToolsModal(server, data.tools || [], data.durationMs || 0); }
+      else { renderMCP(); toast('连接失败：' + (data.error || '未知错误'), 'warn'); }
+    } catch (err) { toast('测试失败：' + err.message, 'warn'); }
+  }
+  function openMcpModal(id) {
+    var s = id ? state.mcpServers.find(function (x) { return x.id === id; }) : { id: '', name: '', description: '', transport: 'stdio', command: '', args: [], cwd: '', enabled: true };
+    if (!s) return;
+    state.mcpEditingId = id || null;
+    openModal(id ? '编辑 MCP 服务' : '新增 MCP 服务', 'stdio MCP 通过 JSON-RPC 与本机进程通信；保存后可测试连接并发现工具。',
+      '<form id="mcpForm"><div class="form-grid">' +
+      '<div class="field"><label>名称</label><input name="name" required maxlength="40" value="' + esc(s.name || '') + '"></div>' +
+      '<div class="field"><label>ID（可选）</label><input name="id" ' + (id ? 'readonly' : '') + ' maxlength="40" placeholder="例如 geolibre" value="' + esc(s.id || '') + '"></div>' +
+      '<div class="field full"><label>说明</label><input name="description" maxlength="120" value="' + esc(s.description || '') + '"></div>' +
+      '<div class="field"><label>传输</label><select name="transport"><option value="stdio" ' + (s.transport !== 'http' ? 'selected' : '') + '>stdio</option><option value="http" ' + (s.transport === 'http' ? 'selected' : '') + '>streamable-http（暂仅管理）</option></select></div>' +
+      '<div class="field"><label>状态</label><label class="check-inline"><input type="checkbox" name="enabled" ' + (s.enabled !== false ? 'checked' : '') + '> 启用该服务</label></div>' +
+      '<div class="field full"><label>命令</label><input name="command" placeholder="node / python / 可执行文件" value="' + esc(s.command || '') + '"></div>' +
+      '<div class="field full"><label>参数（每行一个）</label><textarea name="args" rows="3" placeholder="server/local-mcp.mjs">' + esc((s.args || []).join('\n')) + '</textarea></div>' +
+      '<div class="field full"><label>工作目录（可选）</label><input name="cwd" value="' + esc(s.cwd || '') + '"></div>' +
+      '</div><div class="modal-actions"><button class="btn ghost" type="button" data-close="modal">取消</button><button class="btn primary" type="submit">保存 MCP 服务</button></div></form>');
+    var form = $('#mcpForm');
+    if (form) form.addEventListener('submit', async function (ev) {
+      ev.preventDefault();
+      var fd = new FormData(form);
+      var payload = { name: String(fd.get('name') || '').trim(), description: String(fd.get('description') || ''), transport: String(fd.get('transport') || 'stdio'), command: String(fd.get('command') || ''), args: String(fd.get('args') || '').split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean), cwd: String(fd.get('cwd') || ''), enabled: fd.get('enabled') === 'on' };
+      if (!state.mcpEditingId) payload.id = String(fd.get('id') || '').trim() || undefined;
+      var editId = state.mcpEditingId;
+      try {
+        var res = await fetch(editId ? '/api/mcp/servers/' + encodeURIComponent(editId) : '/api/mcp/servers', { method: editId ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        var data = await res.json();
+        if (!res.ok) throw new Error(data.error || '保存失败');
+        state.mcpServers = data.servers || state.mcpServers;
+        state.mcpTools = {}; state.mcpEditingId = null;
+        closeModal(); renderMCP(); toast('MCP 服务已保存：' + payload.name);
+      } catch (err) { toast('保存 MCP 失败：' + err.message, 'warn'); }
+    });
+  }
+  function deleteMcpServer(id) {
+    closeModal();
+    fetch('/api/mcp/servers/' + encodeURIComponent(id), { method: 'DELETE' }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); }).then(function (res) {
+      if (!res.ok) throw new Error(res.data.error || '删除失败');
+      state.mcpServers = res.data.servers || state.mcpServers;
+      renderMCP(); toast('MCP 服务已删除');
+    }).catch(function (err) { toast('删除失败：' + err.message, 'warn'); });
   }
 
   /* ---------- 模板库 ---------- */
@@ -1188,35 +1326,51 @@
       return { id: 'tpl-' + t.id + '-' + idx, type: type, label: label, sub: type === 'review' ? '审批后继续' : '模板节点', x: 8 + idx * 164, y: 110, status: 'idle', agent: type === 'review' ? 'Reviewer' : (type === 'trigger' ? '' : 'Builder'), model: type === 'trigger' ? '' : 'gpt-5.2', timeout: '120s', retry: true, tools: [], approval: type === 'review', prompt: (t.prompts && t.prompts[idx]) || '', action: (t.actions && t.actions[idx]) || (type === 'review' ? 'approval' : (type === 'trigger' ? 'noop' : 'llm')) };
     });
   }
-  function openPipelineInfo(name) {
+  function openPipelineInfo(name, id) {
+    if (state.apiOnline && id) {
+      if (id === state.pipeline.id) { closeModal(); switchView('builder'); return; }
+      openServerPipeline(id);
+      return;
+    }
     if (name === state.pipeline.name) { closeModal(); switchView('builder'); return; }
     var p = state.pipelineList.find(function (x) { return x.name === name; });
-    openModal(name, p ? p.status + ' · ' + p.updated : '演示流水线',
-      '<div class="modal-section"><b>当前定位</b><p>该条目为原型演示数据；当前原型只维护一条可编辑流水线「' + esc(state.pipeline.name) + '」。可套用模板创建新的草稿。</p></div>' +
+    openModal(name, p ? p.status + ' · ' + p.updated : '',
+      '<div class="modal-section"><b>未连接执行服务</b><p>连接本地服务后，可在“我的流水线”中真实切换和编辑流水线。</p></div>' +
       (p ? '<div class="modal-section"><b>摘要</b><p>' + esc(p.desc) + '</p><div class="chips">' + p.tags.map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') + '</div></div>' : '') +
       '<div class="modal-actions"><button class="btn ghost" type="button" data-close="modal">关闭</button><button class="btn primary" type="button" data-view="templates">去模板库</button></div>');
   }
+
   function requestNewPipeline() {
     if (state.running || state.pendingApproval) { switchView('builder'); toast('运行中不能新建流水线，请先停止或完成当前运行', 'warn'); return; }
     if (state.pipeline.dirty || state.nodes.length > 1) {
-      openModal('新建流水线？', '当前画布有未保存的草稿，新建会清空当前画布。',
-        '<div class="modal-section"><b>' + esc(state.pipeline.name) + '</b><p>当前有 ' + state.nodes.length + ' 个节点、' + state.edges.length + ' 条连线' + (state.pipeline.dirty ? '，且存在未保存更改' : '') + '。继续将替换为新空白流水线。</p></div><div class="modal-actions"><button class="btn ghost" type="button" data-close="modal">取消</button><button class="btn primary" type="button" data-action="confirm-new-pipeline">继续新建</button></div>');
+      openModal('新建流水线？', '将在服务端新建一条流水线，当前流水线保留不变。',
+        '<div class="modal-section"><b>' + esc(state.pipeline.name) + '</b><p>当前流水线「' + esc(state.pipeline.name) + '」会保留；新流水线创建后自动打开。</p></div><div class="modal-actions"><button class="btn ghost" type="button" data-close="modal">取消</button><button class="btn primary" type="button" data-action="confirm-new-pipeline">继续新建</button></div>');
       return;
     }
     doNewPipeline();
   }
   function doNewPipeline() {
+    if (state.apiOnline) {
+      fetch('/api/pipelines', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: '未命名流水线', version: 'v0.1', desc: '新建的 Agent 流水线', tags: ['编排'], nodes: [{ id: 'trigger', type: 'trigger', label: '触发器', sub: '手动触发', x: 8, y: 110, status: 'idle', agent: '', model: '', timeout: '120s', retry: true, tools: [], approval: false, prompt: '', action: 'noop' }], edges: [] }) }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); }).then(function (res) {
+        if (!res.ok) throw new Error(res.data.error || '新建失败');
+        applyPipelineBundle(res.data);
+        switchView('builder'); renderBuilder(); renderDashboard();
+        toast('已新建流水线并保存到服务，请添加节点并用端口连线');
+      }).catch(function (err) { toast('新建流水线失败：' + err.message, 'warn'); });
+      return;
+    }
     state.pipeline.name = '未命名流水线'; state.pipeline.version = 'v0.1'; state.pipeline.dirty = true;
-    state.nodes = [{ id: 'trigger', type: 'trigger', label: '触发器', sub: '手动触发', x: 8, y: 110, status: 'idle', agent: '', model: '', timeout: '120s', retry: true, tools: [], approval: false, prompt: '' }];
+    state.nodes = [{ id: 'trigger', type: 'trigger', label: '触发器', sub: '手动触发', x: 8, y: 110, status: 'idle', agent: '', model: '', timeout: '120s', retry: true, tools: [], approval: false, prompt: '', action: 'noop' }];
     state.edges = []; state.selection = { kind: null, id: null }; state.connectingFrom = null; state.logs = []; state.artifacts = []; state.consoleTab = 'logs'; resetStatuses();
     switchView('builder'); renderBuilder(); toast('已新建空白流水线，请添加节点并用端口连线');
   }
+
   function requestUseTemplate(id) {
     if (state.running || state.pendingApproval) { switchView('builder'); toast('运行中不能套用模板，请先停止或完成当前运行', 'warn'); return; }
     var t = state.templates.find(function (x) { return x.id === id; }); if (!t) return;
     if (state.pipeline.dirty || state.nodes.length > 1) {
-      openModal('套用模板并替换画布？', '模板会覆盖当前节点与连线，并把版本重置为 v1.0 草稿。',
-        '<div class="modal-section"><b>' + esc(t.name) + '</b><p>' + esc(t.desc) + '<br>当前画布有 ' + state.nodes.length + ' 个节点、' + state.edges.length + ' 条连线' + (state.pipeline.dirty ? '，且存在未保存更改' : '') + '。</p></div><div class="modal-actions"><button class="btn ghost" type="button" data-close="modal">取消</button><button class="btn primary" type="button" data-action="confirm-use-template" data-id="' + esc(t.id) + '">继续套用</button></div>');
+      openModal('从模板新建流水线？', '将在服务端创建一条基于该模板的新流水线（v1.0 草稿），当前流水线保留不变。',
+        '<div class="modal-section"><b>' + esc(t.name) + '</b><p>' + esc(t.desc) + '<br>当前流水线「' + esc(state.pipeline.name) + '」保留不变，新流水线将通过模板创建。</p></div><div class="modal-actions"><button class="btn ghost" type="button" data-close="modal">取消</button><button class="btn primary" type="button" data-action="confirm-use-template" data-id="' + esc(t.id) + '">继续套用</button></div>');
       return;
     }
     doUseTemplate(id);
@@ -1224,19 +1378,26 @@
   function doUseTemplate(id) {
     var t = state.templates.find(function (x) { return x.id === id; }); if (!t) return;
     var nodes = templateNodes(t);
+    var edges = nodes.slice(1).map(function (n, i) { return { id: 'e' + i, from: nodes[i].id, to: n.id }; });
+    if (state.apiOnline) {
+      fetch('/api/pipelines', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: t.name, version: 'v1.0', desc: t.desc, tags: t.tags, nodes: nodes, edges: edges }) }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); }).then(function (res) {
+        if (!res.ok) throw new Error(res.data.error || '套用模板失败');
+        applyPipelineBundle(res.data);
+        switchView('builder'); renderBuilder(); renderDashboard();
+        toast('已从模板创建流水线并保存：' + t.name);
+      }).catch(function (err) { toast('套用模板失败：' + err.message, 'warn'); });
+      return;
+    }
     state.nodes = nodes;
-    state.edges = nodes.slice(1).map(function (n, i) { return { id: 'e' + i, from: nodes[i].id, to: n.id }; });
-    state.pipeline.name = t.name;
-    state.pipeline.version = 'v1.0';
-    state.pipeline.dirty = true;
-    state.selection = { kind: null, id: null };
-    state.connectingFrom = null;
+    state.edges = edges;
+    state.pipeline.name = t.name; state.pipeline.version = 'v1.0'; state.pipeline.dirty = true;
+    state.selection = { kind: null, id: null }; state.connectingFrom = null;
     state.logs = []; state.artifacts = []; state.consoleTab = 'logs';
     resetStatuses();
-    switchView('builder');
-    renderBuilder();
+    switchView('builder'); renderBuilder();
     toast('已套用模板：' + t.name + '，当前为草稿');
   }
+
   /* ---------- 发布治理 ---------- */
   function renderGovernance() {
     $('#versionList').innerHTML = state.versions.map(function (v) {
@@ -1256,11 +1417,12 @@
     var v = validatePipeline();
     if (v.errors.length) { switchView('builder'); toast('发布前请先修复：' + v.errors[0], 'warn'); return; }
     if (state.apiOnline) {
-      fetch('/api/publish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pipeline: state.pipeline, nodes: state.nodes, edges: state.edges }) }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); }).then(function (res) {
+      fetch('/api/publish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pipelineId: state.pipeline.id, pipeline: state.pipeline, nodes: state.nodes, edges: state.edges }) }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); }).then(function (res) {
         if (!res.ok) throw new Error(res.data.error || '发布失败');
         state.pipeline = Object.assign({}, state.pipeline, res.data.pipeline);
         state.versions = res.data.versions;
         state.audit = res.data.audit;
+        if (Array.isArray(res.data.pipelines)) state.pipelines = res.data.pipelines;
         state.pipeline.dirty = false;
         renderGovernance();
         if (state.view === 'builder') renderBuilder();
@@ -1294,6 +1456,15 @@
       '<div class="modal-section"><b>' + esc(version) + ' · ' + esc(v.snapshot.name) + '</b><p>' + v.snapshot.nodes.length + ' 个节点、' + v.snapshot.edges.length + ' 条连线。回滚后会写入审计记录。</p></div><div class="modal-actions"><button class="btn ghost" type="button" data-close="modal">取消</button><button class="btn primary" type="button" data-action="confirm-rollback" data-version="' + esc(version) + '">确认回滚</button></div>');
   }
   function confirmRollback(version) {
+    if (state.apiOnline) {
+      fetch('/api/rollback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pipelineId: state.pipeline.id, version: version }) }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); }).then(function (res) {
+        if (!res.ok) throw new Error(res.data.error || '回滚失败');
+        applyPipelineBundle(res.data);
+        closeModal(); renderGovernance(); if (state.view === 'builder') renderBuilder(); renderDashboard();
+        toast('已回滚到 ' + version + ' 并写入服务端审计');
+      }).catch(function (err) { toast('回滚失败：' + err.message, 'warn'); });
+      return;
+    }
     var v = state.versions.find(function (x) { return x.version === version && x.snapshot; });
     if (!v) { closeModal(); toast('快照不存在', 'warn'); return; }
     state.nodes = JSON.parse(JSON.stringify(v.snapshot.nodes));
@@ -1348,6 +1519,24 @@
     var actionEl = e.target.closest ? e.target.closest('[data-action]') : null;
     if (actionEl) {
       var action = actionEl.dataset.action;
+      if (action === 'mcp-refresh') { loadMcpServers(true); return; }
+      if (action === 'mcp-import-dsh') {
+        fetch('/api/mcp/import-dsh', { method: 'POST' }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); }).then(function (res) {
+          if (!res.ok) throw new Error(res.data.error || '导入失败');
+          state.mcpServers = res.data.servers || state.mcpServers;
+          renderMCP(); toast('已从 DSH 导入 ' + res.data.imported + ' 个本地 MCP 服务');
+        }).catch(function (err) { toast('导入失败：' + err.message, 'warn'); });
+        return;
+      }
+      if (action === 'mcp-new') { openMcpModal(null); return; }
+      if (action === 'mcp-edit') { openMcpModal(actionEl.dataset.id); return; }
+      if (action === 'mcp-test') { testMcpServer(actionEl.dataset.id); return; }
+      if (action === 'mcp-delete') {
+        var ms = state.mcpServers.find(function (x) { return x.id === actionEl.dataset.id; });
+        openModal('删除 MCP 服务？', '删除后流水线节点将无法再调用该服务。', '<div class="modal-section"><b>' + esc(ms ? ms.name : '') + '</b><p>配置从 data/mcp-servers.json 中移除，不影响 DSH 自身的 MCP 配置。</p></div><div class="modal-actions"><button class="btn ghost" type="button" data-close="modal">取消</button><button class="btn primary" type="button" data-action="confirm-mcp-delete" data-id="' + esc(actionEl.dataset.id) + '">确认删除</button></div>');
+        return;
+      }
+      if (action === 'confirm-mcp-delete') { deleteMcpServer(actionEl.dataset.id); return; }
       if (action === 'toast') { toast(actionEl.dataset.msg || '操作已完成'); return; }
       if (action === 'new-pipeline') { requestNewPipeline(); return; }
       if (action === 'confirm-new-pipeline') { closeModal(); doNewPipeline(); return; }
@@ -1365,7 +1554,7 @@
       if (action === 'use-template') { requestUseTemplate(actionEl.dataset.id); return; }
       if (action === 'confirm-use-template') { var tplId = actionEl.dataset.id; closeModal(); doUseTemplate(tplId); return; }
       if (action === 'open-settings') { if (state.running || state.pendingApproval) { toast('运行中不能修改流水线设置', 'warn'); return; } openSettings(); return; }
-      if (action === 'open-pipeline') { openPipelineInfo(actionEl.dataset.name); return; }
+      if (action === 'open-pipeline') { openPipelineInfo(actionEl.dataset.name, actionEl.dataset.id); return; }
       if (action === 'rollback-version') { rollbackVersion(actionEl.dataset.version); return; }
       if (action === 'confirm-rollback') { confirmRollback(actionEl.dataset.version); return; }
       if (action === 'save-node-config') { markDirty(); toast('节点配置已保存到草稿'); return; }

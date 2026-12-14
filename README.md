@@ -104,3 +104,33 @@ node scripts/serve-zhiliu.mjs
 - 上游：[firecrawl/open-agent-builder](https://github.com/firecrawl/open-agent-builder)（README 标注 MIT）；
 - 保留 `README.upstream.md`；`LICENSE` 为 MIT，含上游 Firecrawl 版权声明与本次修改声明；
 - 织流工作台的前端、服务端与文档由 hehao 为本次交付重构完成。
+
+## 八、完整系统升级（2026-12-15）
+
+### 1. 多流水线与持久化
+- 服务端真实维护 4 条流水线（需求到上线 / 文档审查 / 代码评审 / 知识库问答），支持在总览“我的流水线”直接切换；
+- 新建流水线、从模板创建、保存草稿、发布、回滚均落库到 `data/zhiliu-db.json`，每次保存/发布/回滚写入审计；
+- Agents 持久化（新增 Agent 落到服务端），运行中心、版本、护栏、审计均通过 API 读写；
+- 每次运行前自动保存当前画布快照，运行记录保存 `pipelineId` 与版本。
+
+### 2. 独立 MCP 管理模块
+- 新增左侧 **MCP 管理** 模块与 `server/mcp-manager.mjs`（与执行引擎解耦）；
+- 支持：新增/编辑/删除本地 MCP、启停、测试连接、发现工具、调用工具；配置保存在 `data/mcp-servers.json`；
+- 支持“导入 DSH 本地 MCP”，自动读取 DSH profile 中 `@deepseek-ai/dsh-mcp-client` 配置；
+- 已实测导入并探测通过：`geolibre` 79 个工具、`rustgis` 12 个工具、`thematicmap` 16 个工具；内置 `local` 3 个工具（`project_search` / `project_read_file` / `project_list`）。
+
+### 3. 在 DSH 创建 Agent 并接入调用
+- 已在 DSH desktop profile 安装并激活织流 Agent 预设：`include:preset-zhiliu`（`@local/dsh-zhiliu-agent` → 预设 id `zhiliu`，名称“织流 Agent”）；
+- `dsh/zhiliu-agent.patch.yml` 为 headless 调用提供同一人格定义；
+- 流水线节点执行方式新增 **DSH Agent（调用 DSH 智能体）**，服务端通过 `dsh --profile headless --patch dsh/zhiliu-agent.patch.yml --permission-mode read-only <prompt>` 调用，密钥从 DSH 凭据读取；
+- 实测真实调用已进入 DSH → DeepSeek，当前账号返回 `QUOTA: Insufficient Balance`；充值或切换可用模型后即可产出真实结果（未伪造成功）。
+
+### 4. 接入 DSH Bot（DS Bot）
+- 流水线节点新增 **DSH Bot（DS Bot 会话消息）**；服务端调用 DS Bot 的 `POST http://127.0.0.1:64487/api/bot`，payload 为 `{"endpoint":"send","payload":{"sessionId":"<Main Bot Session>","text":"..."}}`；
+- 配置：`DSH_BOT_COOKIE`（或 `DSH_WEB_TOKEN`）、可选 `DSH_BOT_SESSION_ID`（默认自动读取 `~/.dsh/bot/state.json` 的首个 Main Bot）、`DSH_BOT_API_URL`；
+- 人工审批等待、通过、成功/失败时自动向 Main Bot 推送通知（未配置凭据时静默跳过，可改用 `DS_BOT_WEBHOOK_URL` Webhook）；
+- 已用本地 mock `/api/bot` 实测：节点消息 + 待审批通知 + 成功通知共 3 次 POST，Cookie 与 payload 正确；真实 DSH Web 需要登录 Cookie/令牌（由用户在 DSH 设置→远程连接获取后配置）。
+
+### 5. 验证
+- 4 条流水线切换正常、MCP 管理模块导入/探测正常、Agents 6 个持久化、浏览器控制台无错误；
+- `node --check` 通过 app.js、serve-zhiliu.mjs、mcp-manager.mjs、local-mcp.mjs。

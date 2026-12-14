@@ -1,5 +1,5 @@
-<!--
- * @Description: 织流（ZhiLiu）通用 Agent 流水线工作台交付级原型：总览、编排台、运行中心、能力中心、模板库、发布治理六个工作台
+﻿<!--
+ * @Description: 织流（ZhiLiu）通用 Agent 流水线工作台完整系统：总览、编排台、运行中心、能力中心、模板库、发布治理六个工作台
  * @Author: hehao
  * @Date: 2026-12-14 23:45:00
  * @LastEditors: hehao
@@ -75,6 +75,9 @@
       <button class="nav-item" type="button" data-view="agents">
         <svg class="ic"><use href="#i-bot"/></svg><span>能力中心</span>
       </button>
+      <button class="nav-item" type="button" data-view="mcp">
+        <svg class="ic"><use href="#i-link"/></svg><span>MCP 管理</span>
+      </button>
       <span class="nav-label">资产</span>
       <button class="nav-item" type="button" data-view="templates">
         <svg class="ic"><use href="#i-layers"/></svg><span>模板库</span>
@@ -92,7 +95,7 @@
       <div class="rail-user">
         <span class="avatar">何</span>
         <div><b>何豪</b><small>平台应用事业部 · 流程负责人</small></div>
-        <button class="icon-btn dark" type="button" aria-label="设置" data-action="toast" data-msg="工作区设置为原型占位">
+        <button class="icon-btn dark" type="button" aria-label="流水线设置" data-action="open-settings">
           <svg class="ic"><use href="#i-settings"/></svg>
         </button>
       </div>
@@ -319,6 +322,24 @@
         <div class="agent-grid" id="agentGrid"></div>
         <div class="section-label" style="margin-top:26px"><span>Skills 与工具</span><em>可被 Agent 引用的能力单元</em></div>
         <div class="skill-grid" id="skillGrid"></div>
+      </section>
+
+      <!-- MCP 管理 -->
+      <section class="view" id="view-mcp">
+        <div class="page-head">
+          <div>
+            <span class="eyebrow">LOCAL MCP MANAGER</span>
+            <h1>MCP 管理</h1>
+            <p>独立管理本地 MCP 服务：新增、编辑、启停、连通性探测、工具发现，并导入 DSH profile 中已有的本地 MCP。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn ghost" type="button" data-action="mcp-import-dsh"><svg class="ic"><use href="#i-arrow"/></svg>导入 DSH 本地 MCP</button>
+            <button class="btn ghost" type="button" data-action="mcp-refresh"><svg class="ic"><use href="#i-check"/></svg>刷新</button>
+            <button class="btn primary" type="button" data-action="mcp-new"><svg class="ic"><use href="#i-plus"/></svg>新增 MCP 服务</button>
+          </div>
+        </div>
+        <div class="section-label"><span>MCP 服务</span><em id="mcpCount"></em></div>
+        <div class="mcp-grid" id="mcpGrid"></div>
       </section>
 
       <!-- 模板库 -->

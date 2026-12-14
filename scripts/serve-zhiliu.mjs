@@ -12,6 +12,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { exec, spawn } from "node:child_process";
 import { seed } from "../server/seed.mjs";
+import os from "node:os";
+import { createMcpManager } from "../server/mcp-manager.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
@@ -19,6 +21,7 @@ const publicDir = path.join(rootDir, "public", "zhiliu");
 const dataDir = path.join(rootDir, "data");
 const dbFile = path.join(dataDir, "zhiliu-db.json");
 const port = Number(process.env.PORT || 4173);
+const mcp = createMcpManager({ rootDir, dataDir, projectRoot: process.env.ZHILIU_PROJECT_ROOT || rootDir });
 
 function deepClone(value) { return JSON.parse(JSON.stringify(value)); }
 function saveDb() { fs.writeFileSync(dbFile, JSON.stringify(db, null, 2), "utf8"); }
@@ -31,7 +34,7 @@ let db = JSON.parse(fs.readFileSync(dbFile, "utf8"));
 // 旧种子中 RUN-1047 没有快照时补默认快照，保证人工审批可真实恢复
 const waitingSeed = db.runs.find((r) => r.id === "RUN-1047");
 if (waitingSeed && !waitingSeed.pipelineSnapshot) {
-  waitingSeed.pipelineSnapshot = { name: db.pipeline.name, version: db.pipeline.version, nodes: deepClone(db.nodes), edges: deepClone(db.edges) };
+  waitingSeed.pipelineSnapshot = { id: db.activePipelineId || "pl-zhiliu", name: db.pipeline.name, version: db.pipeline.version, nodes: deepClone(db.nodes), edges: deepClone(db.edges) };
   waitingSeed.logs = waitingSeed.logs && waitingSeed.logs.length ? waitingSeed.logs : [
     { time: "23:51:40", node: "需求触发", msg: "完成 · Webhook 已接收", kind: "ok" },
     { time: "23:51:41", node: "需求解析", msg: "完成 · 结构化完成", kind: "ok" },
@@ -40,6 +43,51 @@ if (waitingSeed && !waitingSeed.pipelineSnapshot) {
   ];
   saveDb();
 }
+function makePipeFromFlow(id, name, desc, tags, version, flow) {
+  const nodes = flow.map((f, i) => ({
+    id: id + "-n" + i, type: f.type, label: f.label, sub: f.sub || "流水线节点",
+    x: 8 + i * 164, y: 110, status: "idle",
+    agent: f.type === "review" ? "Reviewer" : (f.type === "trigger" ? "" : "Builder"),
+    model: f.type === "trigger" ? "" : "gpt-5.2", timeout: "120s", retry: true, tools: [],
+    approval: f.type === "review", prompt: f.prompt || "",
+    action: f.action || (f.type === "review" ? "approval" : f.type === "trigger" ? "noop" : "llm")
+  }));
+  return {
+    id, name, version: version || "v1.0", desc, tags, status: "已发布", updated: "刚刚", dirty: false,
+    trigger: "手动", concurrency: "3 并发", sla: "10 分钟", retry: "失败重试 2 次", env: "生产环境",
+    nodes, edges: nodes.slice(1).map((n, i) => ({ id: id + "-e" + i, from: nodes[i].id, to: n.id }))
+  };
+}
+function activePipeline() { return db.pipelines.find((p) => p.id === db.activePipelineId) || db.pipelines[0]; }
+function pipelineSummary(p) { return { id: p.id, name: p.name, desc: p.desc, tags: p.tags || [], status: p.status || "草稿", updated: p.updated || "刚刚", version: p.version, nodeCount: (p.nodes || []).length, edgeCount: (p.edges || []).length }; }
+function syncActive() {
+  const p = activePipeline(); if (!p) return;
+  db.pipeline = { id: p.id, name: p.name, version: p.version, desc: p.desc, tags: p.tags || [], trigger: p.trigger, concurrency: p.concurrency, sla: p.sla, retry: p.retry, env: p.env };
+  db.nodes = p.nodes; db.edges = p.edges;
+}
+function versionsFor(pipelineId) { return db.versions.filter((v) => v.pipelineId === pipelineId); }
+// 多流水线迁移：把历史单流水线升级为可切换的真实流水线集合
+if (!Array.isArray(db.pipelines) || !db.pipelines.length) {
+  const base = { id: "pl-zhiliu", name: db.pipeline.name, version: db.pipeline.version, desc: "需求解析、并行开发、自动测试与人工评审发布", tags: ["编排", "人工门"], status: "运行中", updated: "2 分钟前", dirty: false, trigger: db.pipeline.trigger, concurrency: db.pipeline.concurrency, sla: db.pipeline.sla, retry: db.pipeline.retry, env: db.pipeline.env, nodes: deepClone(db.nodes), edges: deepClone(db.edges) };
+  const p2 = makePipeFromFlow("pl-doc-review", "文档审查与修订 · 三阶段", "读取文档、规则检查、内容一致性检查与人工确认", ["文档", "规则"], "v1.2", [
+    { type: "trigger", label: "文档输入" }, { type: "tool", label: "格式规则检查", action: "shell", prompt: "node --version" },
+    { type: "agent", label: "内容一致性检查", action: "llm", prompt: "检查文档内容一致性并列出问题。" }, { type: "review", label: "人工确认" }, { type: "release", label: "发布输出", action: "noop" }
+  ]);
+  const p3 = makePipeFromFlow("pl-code-review", "代码评审与修复建议", "评审 Agent 与修复 Agent 协作，人工确认后给出修复建议", ["代码", "评审"], "v1.4", [
+    { type: "trigger", label: "代码输入" }, { type: "agent", label: "评审 Agent", action: "llm", prompt: "评审变更并列出阻断问题与建议。" },
+    { type: "agent", label: "修复 Agent", action: "llm", prompt: "根据评审意见给出修复建议。" }, { type: "review", label: "人工确认" }
+  ]);
+  const p4 = makePipeFromFlow("pl-kb-qa", "知识库问答 · 文档发布", "通过本地 MCP 检索真实项目文档，生成问答并在人工确认后发布", ["RAG", "MCP"], "v2.0", [
+    { type: "trigger", label: "文档输入" }, { type: "tool", label: "知识检索", action: "mcp", prompt: '{"server":"local","tool":"project_search","arguments":{"query":"数据血缘","max_results":6}}' },
+    { type: "agent", label: "问答生成", action: "llm", prompt: "基于检索结果生成可追溯的中文回答。" }, { type: "review", label: "人工确认" }, { type: "release", label: "发布输出", action: "noop" }
+  ]);
+  db.pipelines = [base, p2, p3, p4];
+  db.activePipelineId = base.id;
+}
+if (!Array.isArray(db.agents) || !db.agents.length) db.agents = deepClone(seed.agents || []);
+db.versions.forEach((v) => { if (!v.pipelineId) v.pipelineId = db.activePipelineId || "pl-zhiliu"; });
+syncActive();
+saveDb();
 function nowTime() { return new Date().toLocaleTimeString("zh-CN", { hour12: false }); }
 function formatElapsed(ms) { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? s + "s" : Math.floor(s / 60) + "m " + (s % 60) + "s"; }
 function json(res, code, payload) {
@@ -101,6 +149,7 @@ function finishRun(run, status) {
   appendLog(run, "SYSTEM", status === "success" ? "运行成功 · 全部节点完成 · 耗时 " + run.duration : status === "stopped" ? "运行已停止 · 已保留运行记录" : "运行失败 · 已在失败节点终止 · 耗时 " + run.duration, status === "success" ? "ok" : status === "stopped" ? "warn" : "err");
   db.audit.unshift({ time: nowTime(), text: "运行 " + run.id + (status === "success" ? " 成功" : status === "stopped" ? " 已停止" : " 失败") + " · 耗时 " + run.duration, type: "运行" });
   notifyDsBot(run, "织流运行 " + run.id + " " + (status === "success" ? "成功" : status === "stopped" ? "已停止" : "失败") + " · " + run.pipeline);
+  notifyDshBot(run, "织流运行 " + run.id + " " + (status === "success" ? "成功" : status === "stopped" ? "已停止" : "失败") + " · " + run.pipeline);
   saveDb();
 }
 
@@ -157,11 +206,82 @@ function callMcpTool(serverName, tool, args) {
     send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "zhiliu", version: "0.1.0" } } });
   });
 }
+function readDshDeepseekKey() {
+  try {
+    const file = process.env.DSH_CREDENTIALS_FILE || path.join(os.homedir(), ".dsh", ".credentials.yaml");
+    const text = fs.readFileSync(file, "utf8");
+    const m = /^\s+DEEPSEEK_API_KEY:\s*(\S+)\s*$/m.exec(text);
+    return m ? m[1].replace(/^['\"]|['\"]$/g, "") : "";
+  } catch { return ""; }
+}
+function dshBotSessionId() {
+  if (process.env.DSH_BOT_SESSION_ID) return process.env.DSH_BOT_SESSION_ID;
+  try {
+    const st = JSON.parse(fs.readFileSync(path.join(os.homedir(), ".dsh", "bot", "state.json"), "utf8"));
+    return (st.mainBotIds && st.mainBotIds[0]) || Object.keys(st.bots || {})[0] || "";
+  } catch { return ""; }
+}
+async function executeDshAgentNode(run, node) {
+  const prompt = [String(node.prompt || "").trim(), "节点：" + node.label, "上游输出：" + (run.logs || []).slice(-3).map((l) => l.msg).join(" | ")].filter(Boolean).join("\n") || "请处理当前任务并给出结果。";
+  const profile = process.env.DSH_AGENT_PROFILE || "headless";
+  const args = ["--profile", profile];
+  const patch = process.env.DSH_AGENT_PATCH || path.join(rootDir, "dsh", "zhiliu-agent.patch.yml");
+  if (patch && fs.existsSync(patch)) args.push("--patch", patch);
+  args.push("--permission-mode", process.env.DSH_AGENT_PERMISSION_MODE || "read-only", prompt);
+  const env = { ...process.env };
+  if (!env.DEEPSEEK_API_KEY) { const key = readDshDeepseekKey(); if (key) env.DEEPSEEK_API_KEY = key; }
+  const command = process.env.DSH_AGENT_COMMAND || "dsh";
+  const timeout = Number(process.env.DSH_AGENT_TIMEOUT_MS || 180000);
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { cwd: process.env.DSH_AGENT_CWD || rootDir, env, shell: process.platform === "win32", windowsHide: true });
+    let out = "", err = "";
+    const timer = setTimeout(() => { try { child.kill(); } catch {} reject(new Error("DSH Agent 调用超时（" + timeout + "ms）")); }, timeout);
+    child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (d) => { out += d; });
+    child.stderr.on("data", (d) => { err += d; });
+    child.on("error", (e) => { clearTimeout(timer); reject(new Error("DSH Agent 启动失败：" + e.message)); });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code !== 0) { reject(new Error("DSH Agent 调用失败（exit " + code + "）：" + ((err || out).trim().slice(0, 400) || "无输出"))); return; }
+      const text = out.trim();
+      resolve({ summary: "DSH Agent 完成 · " + text.length + " 字符", artifact: { label: node.label, value: text.slice(0, 160), meta: "DSH Agent · " + profile } });
+    });
+  });
+}
+async function executeDshBotNode(run, node) {
+  const text = String(node.prompt || "").trim() || ("流水线「" + run.pipeline + "」节点「" + node.label + "」通知");
+  const url = process.env.DSH_BOT_API_URL || "http://127.0.0.1:64487/api/bot";
+  const token = process.env.DSH_WEB_TOKEN || process.env.DSH_BOT_TOKEN || "";
+  const cookie = process.env.DSH_BOT_COOKIE || "";
+  if (!token && !cookie) {
+    if (process.env.DS_BOT_WEBHOOK_URL) return executeDsBotNode(run, node);
+    throw new Error("未配置 DSH Bot 访问凭据：请设置 DSH_BOT_COOKIE（DSH Web 登录 Cookie）或 DSH_WEB_TOKEN；也可设置 DS_BOT_WEBHOOK_URL 走 Webhook");
+  }
+  const sessionId = dshBotSessionId();
+  if (!sessionId) throw new Error("未找到 DS Bot 会话，请设置 DSH_BOT_SESSION_ID");
+  const headers = { "Content-Type": "application/json" };
+  if (token) headers.Authorization = "Bearer " + token;
+  if (cookie) headers.Cookie = cookie;
+  const resp = await fetch(url, { method: "POST", headers, body: JSON.stringify({ endpoint: "send", payload: { sessionId, text } }) });
+  const bodyText = (await resp.text()).slice(0, 300);
+  if (!resp.ok) throw new Error("DSH Bot 发送失败 HTTP " + resp.status + " · " + bodyText);
+  return { summary: "DSH Bot 已发送到主 Bot 会话", artifact: { label: node.label, value: text.slice(0, 160), meta: "DSH Bot · " + sessionId.slice(0, 18) } };
+}
+function notifyDshBot(run, text) {
+  const token = process.env.DSH_WEB_TOKEN || process.env.DSH_BOT_TOKEN || "";
+  const cookie = process.env.DSH_BOT_COOKIE || "";
+  if (!token && !cookie) return;
+  const sessionId = dshBotSessionId(); if (!sessionId) return;
+  const headers = { "Content-Type": "application/json" };
+  if (token) headers.Authorization = "Bearer " + token;
+  if (cookie) headers.Cookie = cookie;
+  fetch(process.env.DSH_BOT_API_URL || "http://127.0.0.1:64487/api/bot", { method: "POST", headers, body: JSON.stringify({ endpoint: "send", payload: { sessionId, text } }) }).catch(() => {});
+}
 async function executeMcpNode(run, node) {
   let cfg;
   try { cfg = JSON.parse(String(node.prompt || "").trim()); } catch { throw new Error('MCP 节点提示词必须是 JSON，例如 {"server":"local","tool":"project_search","arguments":{"query":"数据血缘"}}'); }
   if (!cfg || !cfg.tool) throw new Error("MCP 节点缺少 tool 字段");
-  const text = await callMcpTool(cfg.server || "local", cfg.tool, cfg.arguments || {});
+  const text = await mcp.callTool(cfg.server || "local", cfg.tool, cfg.arguments || {});
   const first = String(text || "").split(/\r?\n/).filter(Boolean)[0] || "无输出";
   return { summary: "MCP 调用成功 · " + cfg.tool + " · " + first.slice(0, 100), artifact: { label: node.label, value: first.slice(0, 160), meta: "MCP · " + (cfg.server || "local") + "/" + cfg.tool } };
 }
@@ -181,6 +301,8 @@ async function executeDsBotNode(run, node) {
 function executeNode(run, node) {
   const action = node.action || (node.type === "trigger" ? "noop" : "llm");
   if (action === "mcp") return executeMcpNode(run, node);
+  if (action === "dsh_agent") return executeDshAgentNode(run, node);
+  if (action === "dsh_bot") return executeDshBotNode(run, node);
   if (action === "ds_bot") return executeDsBotNode(run, node);
   if (action === "noop") {
     return Promise.resolve({ summary: "通过", artifact: { label: node.label, value: "通过", meta: "noop" } });
@@ -264,6 +386,7 @@ async function executeRun(run) {
       run.approvalNodeId = node.id;
       appendLog(run, node.label, "等待人工评审；请填写意见后通过或驳回", "warn");
       notifyDsBot(run, "织流运行 " + run.id + " 等待人工审批：" + node.label + " · " + run.pipeline);
+      notifyDshBot(run, "织流运行 " + run.id + " 等待人工审批：" + node.label + " · " + run.pipeline);
       updateRunProgress(run);
       saveDb();
       return;
@@ -308,30 +431,107 @@ const server = http.createServer(async (req, res) => {
   if (!pathname.startsWith("/api/")) { if (req.method === "GET") staticFile(res, pathname); else { res.writeHead(405); res.end(); } return; }
   try {
     if (pathname === "/api/bootstrap" && req.method === "GET") {
-      json(res, 200, { pipeline: db.pipeline, nodes: db.nodes, edges: db.edges, runs: db.runs, versions: db.versions, guardrails: db.guardrails, audit: db.audit, todayRuns: db.todayRuns, runSeq: db.runSeq });
+      syncActive(); const ap = activePipeline();
+      json(res, 200, { activePipelineId: ap.id, pipelines: db.pipelines.map(pipelineSummary), agents: db.agents, pipeline: db.pipeline, nodes: db.nodes, edges: db.edges, versions: versionsFor(ap.id), runs: db.runs, guardrails: db.guardrails, audit: db.audit, todayRuns: db.todayRuns, runSeq: db.runSeq, mcpServers: mcp.list() });
       return;
     }
     if (pathname === "/api/pipeline" && req.method === "PUT") {
       const body = await readBody(req);
-      db.pipeline = { ...db.pipeline, ...(body.pipeline || {}) };
-      db.nodes = body.nodes || db.nodes;
-      db.edges = body.edges || db.edges;
+      const pipe = activePipeline();
+      if (pipe) {
+        Object.assign(pipe, body.pipeline || {});
+        if (Array.isArray(body.nodes)) pipe.nodes = deepClone(body.nodes);
+        if (Array.isArray(body.edges)) pipe.edges = deepClone(body.edges);
+        pipe.updated = "刚刚";
+      }
+      syncActive();
       db.audit.unshift({ time: nowTime(), text: "何豪 保存草稿 · " + db.pipeline.name, type: "配置" });
       saveDb();
-      json(res, 200, { ok: true, pipeline: db.pipeline, nodes: db.nodes, edges: db.edges });
+      json(res, 200, { ok: true, pipeline: db.pipeline, nodes: db.nodes, edges: db.edges, pipelines: db.pipelines.map(pipelineSummary) });
+      return;
+    }
+    if (pathname === "/api/pipelines" && req.method === "GET") {
+      json(res, 200, { pipelines: db.pipelines.map(pipelineSummary) });
+      return;
+    }
+    if (pathname === "/api/pipelines" && req.method === "POST") {
+      const body = await readBody(req);
+      const id = "pl-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+      let nodes = Array.isArray(body.nodes) && body.nodes.length ? deepClone(body.nodes) : [{ id: "trigger-" + id, type: "trigger", label: "触发器", sub: "手动触发", x: 8, y: 110, status: "idle", agent: "", model: "", timeout: "120s", retry: true, tools: [], approval: false, prompt: "", action: "noop" }];
+      const edges = Array.isArray(body.edges) ? deepClone(body.edges) : [];
+      const pipe = {
+        id, name: body.name || "未命名流水线", version: body.version || "v0.1", desc: body.desc || "新建的 Agent 流水线", tags: body.tags || ["编排"], status: "草稿", updated: "刚刚", dirty: false,
+        trigger: body.trigger || "手动", concurrency: body.concurrency || "3 并发", sla: body.sla || "10 分钟", retry: body.retry || "失败重试 2 次", env: body.env || "生产环境",
+        nodes, edges
+      };
+      db.pipelines.unshift(pipe);
+      db.activePipelineId = pipe.id;
+      syncActive();
+      db.audit.unshift({ time: nowTime(), text: "何豪 新建流水线 · " + pipe.name, type: "配置" });
+      saveDb();
+      json(res, 200, { pipeline: pipe, nodes: pipe.nodes, edges: pipe.edges, versions: versionsFor(pipe.id), pipelines: db.pipelines.map(pipelineSummary) });
+      return;
+    }
+    const pipeMatch = /^\/api\/pipelines\/([^/]+)$/.exec(pathname);
+    if (pipeMatch) {
+      const pipe = db.pipelines.find((p) => p.id === pipeMatch[1]);
+      if (!pipe) { json(res, 404, { error: "流水线不存在" }); return; }
+      if (req.method === "GET") {
+        if (pathname !== "/api/bootstrap") { /* no-op */ }
+        json(res, 200, { pipeline: pipe, nodes: pipe.nodes, edges: pipe.edges, versions: versionsFor(pipe.id), runs: db.runs.filter((r) => r.pipelineId === pipe.id || r.pipeline === pipe.name), pipelines: db.pipelines.map(pipelineSummary) });
+        return;
+      }
+      if (req.method === "PUT") {
+        const body = await readBody(req);
+        Object.assign(pipe, body.pipeline || {});
+        if (Array.isArray(body.nodes)) pipe.nodes = deepClone(body.nodes);
+        if (Array.isArray(body.edges)) pipe.edges = deepClone(body.edges);
+        pipe.updated = "刚刚";
+        db.activePipelineId = pipe.id;
+        syncActive();
+        db.audit.unshift({ time: nowTime(), text: "何豪 保存流水线 · " + pipe.name, type: "配置" });
+        saveDb();
+        json(res, 200, { ok: true, pipeline: pipe, nodes: pipe.nodes, edges: pipe.edges, versions: versionsFor(pipe.id), pipelines: db.pipelines.map(pipelineSummary) });
+        return;
+      }
+      if (req.method === "DELETE") {
+        if (db.pipelines.length <= 1) { json(res, 400, { error: "至少保留一条流水线" }); return; }
+        db.pipelines = db.pipelines.filter((p) => p.id !== pipe.id);
+        if (db.activePipelineId === pipe.id) db.activePipelineId = db.pipelines[0].id;
+        syncActive(); saveDb();
+        json(res, 200, { pipelines: db.pipelines.map(pipelineSummary), activePipelineId: db.activePipelineId });
+        return;
+      }
+    }
+    if (pathname === "/api/agents" && req.method === "POST") {
+      const body = await readBody(req);
+      const name = String(body.name || "").trim();
+      if (!name) { json(res, 400, { error: "Agent 名称不能为空" }); return; }
+      const agent = {
+        id: "agent-" + Date.now(), name, role: String(body.role || "通用 Agent"), initials: name.slice(0, 2).toUpperCase(),
+        color: "#2B3590", bg: "#ECECFA", status: "online", category: body.category || "build", model: body.model || "gpt-5.2",
+        desc: String(body.desc || "新建 Agent"), skills: [], tools: [], success: "—", avg: "—", runs: 0, prompt: String(body.prompt || ""), guardrails: ""
+      };
+      db.agents.unshift(agent);
+      db.audit.unshift({ time: nowTime(), text: "何豪 新建 Agent · " + agent.name, type: "配置" });
+      saveDb();
+      json(res, 200, { agent, agents: db.agents });
       return;
     }
     if (pathname === "/api/runs" && req.method === "POST") {
       const body = await readBody(req);
-      const nodes = body.nodes || db.nodes, edges = body.edges || db.edges, pipeline = body.pipeline || db.pipeline;
+      const pipe = body.pipelineId ? db.pipelines.find((p) => p.id === body.pipelineId) : activePipeline();
+      const nodes = body.nodes || (pipe && pipe.nodes) || db.nodes, edges = body.edges || (pipe && pipe.edges) || db.edges;
+      const pipeline = body.pipeline || (pipe ? { id: pipe.id, name: pipe.name, version: pipe.version } : db.pipeline);
+      if (pipe && Array.isArray(body.nodes)) { pipe.nodes = deepClone(body.nodes); pipe.edges = deepClone(body.edges || []); pipe.updated = "刚刚"; }
       const errors = validatePipeline(nodes, edges);
       if (errors.length) { json(res, 400, { error: errors[0], errors }); return; }
       const order = topoOrder(nodes, edges);
       const run = {
-        id: "RUN-" + db.runSeq, pipeline: pipeline.name, version: pipeline.version, trigger: body.sourceRunId ? "重跑 " + body.sourceRunId : "手动",
+        id: "RUN-" + db.runSeq, pipelineId: pipe ? pipe.id : null, pipeline: pipeline.name, version: pipeline.version, trigger: body.sourceRunId ? "重跑 " + body.sourceRunId : "手动",
         status: "running", duration: "0s", progress: 0, time: "刚刚", approval: null, approvalNodeId: null,
         steps: order.map((id) => { const n = nodes.find((x) => x.id === id); return { nodeId: id, label: n ? n.label : id, status: "todo", note: "未执行" }; }),
-        logs: [], artifacts: [], pipelineSnapshot: { name: pipeline.name, version: pipeline.version, nodes: deepClone(nodes), edges: deepClone(edges) },
+        logs: [], artifacts: [], pipelineSnapshot: { id: pipe ? pipe.id : null, name: pipeline.name, version: pipeline.version, nodes: deepClone(nodes), edges: deepClone(edges) },
         order, index: 0, startedAt: Date.now(), guardrails: Array.isArray(body.guardrails) ? body.guardrails : []
       };
       db.runSeq++;
@@ -340,7 +540,7 @@ const server = http.createServer(async (req, res) => {
       db.runs.unshift(run);
       db.audit.unshift({ time: nowTime(), text: "何豪 启动运行 " + run.id + " · " + pipeline.name, type: "运行" });
       saveDb();
-      json(res, 200, { run, todayRuns: db.todayRuns });
+      json(res, 200, { run, todayRuns: db.todayRuns, pipelines: db.pipelines.map(pipelineSummary) });
       executeRun(run);
       return;
     }
@@ -395,32 +595,89 @@ const server = http.createServer(async (req, res) => {
     }
     if (pathname === "/api/publish" && req.method === "POST") {
       const body = await readBody(req);
-      const nodes = body.nodes || db.nodes, edges = body.edges || db.edges, pipeline = body.pipeline || db.pipeline;
+      const pipe = body.pipelineId ? db.pipelines.find((p) => p.id === body.pipelineId) : activePipeline();
+      const nodes = body.nodes || (pipe && pipe.nodes) || db.nodes, edges = body.edges || (pipe && pipe.edges) || db.edges;
+      const pipeline = body.pipeline || (pipe ? { id: pipe.id, name: pipe.name, version: pipe.version } : db.pipeline);
       const errors = validatePipeline(nodes, edges);
       if (errors.length) { json(res, 400, { error: errors[0], errors }); return; }
       const nv = nextVersion(pipeline.version);
-      db.versions.forEach((x) => { x.current = false; });
-      db.versions.unshift({ version: nv, date: new Date().toISOString().slice(0, 10), note: "发布流水线「" + pipeline.name + "」：" + nodes.length + " 个节点、" + edges.length + " 条连线。", author: "何豪", current: true, snapshot: { name: pipeline.name, nodes: deepClone(nodes), edges: deepClone(edges) } });
-      db.pipeline = { ...pipeline, version: nv };
-      db.nodes = nodes;
-      db.edges = edges;
+      const pid = pipe ? pipe.id : null;
+      db.versions.forEach((x) => { if (x.pipelineId === pid) x.current = false; });
+      db.versions.unshift({ version: nv, pipelineId: pid, date: new Date().toISOString().slice(0, 10), note: "发布流水线「" + pipeline.name + "」：" + nodes.length + " 个节点、" + edges.length + " 条连线。", author: "何豪", current: true, snapshot: { name: pipeline.name, nodes: deepClone(nodes), edges: deepClone(edges) } });
+      if (pipe) { pipe.version = nv; pipe.nodes = deepClone(nodes); pipe.edges = deepClone(edges); pipe.updated = "刚刚"; pipe.status = "已发布"; }
+      if (pipe && pipe.id === db.activePipelineId) syncActive(); else syncActive();
       db.audit.unshift({ time: nowTime(), text: "何豪 发布了 " + nv + " · " + pipeline.name, type: "发布" });
       saveDb();
-      json(res, 200, { version: nv, pipeline: db.pipeline, versions: db.versions, audit: db.audit });
+      json(res, 200, { version: nv, pipeline: db.pipeline, versions: versionsFor(pid), audit: db.audit, pipelines: db.pipelines.map(pipelineSummary) });
       return;
     }
     if (pathname === "/api/rollback" && req.method === "POST") {
       const body = await readBody(req);
-      const v = db.versions.find((x) => x.version === body.version && x.snapshot);
+      const pipe = body.pipelineId ? db.pipelines.find((p) => p.id === body.pipelineId) : activePipeline();
+      const pid = pipe ? pipe.id : null;
+      const v = db.versions.find((x) => x.version === body.version && x.snapshot && x.pipelineId === pid);
       if (!v) { json(res, 400, { error: "该版本没有快照" }); return; }
-      db.nodes = deepClone(v.snapshot.nodes);
-      db.edges = deepClone(v.snapshot.edges);
-      db.pipeline = { ...db.pipeline, name: v.snapshot.name, version: v.version };
-      db.versions.forEach((x) => { x.current = x.version === v.version; });
+      if (pipe) { pipe.nodes = deepClone(v.snapshot.nodes); pipe.edges = deepClone(v.snapshot.edges); pipe.version = v.version; pipe.updated = "刚刚"; }
+      db.versions.forEach((x) => { if (x.pipelineId === pid) x.current = x.version === v.version; });
+      if (pipe && pipe.id === db.activePipelineId) syncActive(); else syncActive();
       db.audit.unshift({ time: nowTime(), text: "何豪 回滚到 " + v.version + " · " + v.snapshot.name, type: "回滚" });
       saveDb();
-      json(res, 200, { pipeline: db.pipeline, nodes: db.nodes, edges: db.edges, versions: db.versions, audit: db.audit });
+      json(res, 200, { pipeline: db.pipeline, nodes: db.nodes, edges: db.edges, versions: versionsFor(pid), audit: db.audit, pipelines: db.pipelines.map(pipelineSummary) });
       return;
+    }
+    if (pathname === "/api/mcp/servers" && req.method === "GET") {
+      json(res, 200, { servers: mcp.list(), configFile: mcp.configFile, dshPatch: mcp.dshPatchPath() });
+      return;
+    }
+    if (pathname === "/api/mcp/servers" && req.method === "POST") {
+      const body = await readBody(req);
+      if (!String(body.name || "").trim()) { json(res, 400, { error: "MCP 名称不能为空" }); return; }
+      const server = mcp.upsert(body, body.id);
+      db.audit.unshift({ time: nowTime(), text: "何豪 保存 MCP 服务 · " + server.name, type: "配置" });
+      saveDb();
+      json(res, 200, { server, servers: mcp.list() });
+      return;
+    }
+    if (pathname === "/api/mcp/import-dsh" && req.method === "POST") {
+      const result = mcp.importFromDsh();
+      db.audit.unshift({ time: nowTime(), text: "何豪 从 DSH 导入 " + result.imported + " 个本地 MCP 服务", type: "配置" });
+      saveDb();
+      json(res, 200, { imported: result.imported, servers: mcp.list() });
+      return;
+    }
+    const mcpMatch = /^\/api\/mcp\/servers\/([^/]+)(?:\/(test|call))?$/.exec(pathname);
+    if (mcpMatch) {
+      const id = mcpMatch[1];
+      const action = mcpMatch[2];
+      if (!action && req.method === "PUT") {
+        const body = await readBody(req);
+        const existing = mcp.get(id);
+        if (!existing) { json(res, 404, { error: "MCP 服务不存在" }); return; }
+        const server = mcp.upsert({ ...existing, ...body }, id);
+        db.audit.unshift({ time: nowTime(), text: "何豪 更新 MCP 服务 · " + server.name, type: "配置" });
+        saveDb();
+        json(res, 200, { server, servers: mcp.list() });
+        return;
+      }
+      if (!action && req.method === "DELETE") {
+        try { const ok = mcp.remove(id); json(res, ok ? 200 : 404, { ok, servers: mcp.list() }); } catch (err) { json(res, 400, { error: err.message }); }
+        return;
+      }
+      if (action === "test" && req.method === "POST") {
+        try {
+          const result = await mcp.probe(id);
+          json(res, 200, { ...result, servers: mcp.list() });
+        } catch (err) { json(res, 400, { ok: false, error: err.message, servers: mcp.list() }); }
+        return;
+      }
+      if (action === "call" && req.method === "POST") {
+        const body = await readBody(req);
+        try {
+          const text = await mcp.callTool(id, body.tool, body.arguments || {});
+          json(res, 200, { text });
+        } catch (err) { json(res, 400, { error: err.message }); }
+        return;
+      }
     }
     const gm = /^\/api\/guardrails\/([^/]+)$/.exec(pathname);
     if (gm && req.method === "PATCH") {

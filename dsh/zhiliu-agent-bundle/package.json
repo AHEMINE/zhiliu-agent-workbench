@@ -1,0 +1,12 @@
+{
+  "name": "@local/dsh-zhiliu-agent",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "织流（ZhiLiu）DSH Agent 预设：在 DSH 中创建可调用的「织流 Agent」",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
